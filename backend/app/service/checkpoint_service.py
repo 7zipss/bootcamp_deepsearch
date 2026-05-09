@@ -315,10 +315,10 @@ class CheckpointService:
         """
         clean = {}
         for key, value in state.items():
-            try:
-                # 尝试序列化测试
-                json.dumps(value, default=str)
-                clean[key] = value
+            if key.startswith("_"):
+                continue
+            try: 
+                clean[key] = json.loads(json.dumps(value, default=str))
             except (TypeError, ValueError):
                 # 跳过不可序列化的值，或转换为字符串
                 if isinstance(value, (list, tuple)):
