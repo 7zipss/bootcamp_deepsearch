@@ -3,7 +3,7 @@
  * 未经授权，禁止转售或仿制。
  */
 
-import { FileTextOutlined, ShareAltOutlined, BarChartOutlined, CheckOutlined, LoadingOutlined, FileMarkdownOutlined } from '@ant-design/icons'
+import { FileTextOutlined, ShareAltOutlined, BarChartOutlined, CheckOutlined, LoadingOutlined, FileMarkdownOutlined, PlayCircleOutlined } from '@ant-design/icons'
 import { useState } from 'react'
 import classNames from 'classnames'
 import SearchResults from './search-results'
@@ -79,6 +79,8 @@ interface ResearchDetailProps {
   steps?: ResearchStep[]
   onStepClick?: (stepId: string) => void
   onClose?: () => void
+  canResume?: boolean
+  onResume?: () => void
 }
 
 type TabKey = 'results' | 'graph' | 'charts' | 'report'
@@ -94,7 +96,7 @@ const stepLabels: Record<ResearchStep['type'], string> = {
   revising: '内容修订',
 }
 
-export default function ResearchDetail({ data, steps = [], onStepClick, onClose }: ResearchDetailProps) {
+export default function ResearchDetail({ data, steps = [], onStepClick, onClose, canResume, onResume }: ResearchDetailProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('results')
 
   console.log(`[ResearchDetail] 渲染，data=${data ? 'exists' : 'null'}, steps=${steps.length}`)
@@ -149,6 +151,15 @@ export default function ResearchDetail({ data, steps = [], onStepClick, onClose 
 
   return (
     <div className={styles.panel}>
+      {canResume && (
+        <div className={styles.panelActions}>
+          <button className={styles.resumeButton} type="button" onClick={onResume}>
+            <PlayCircleOutlined />
+            <span>继续研究</span>
+          </button>
+        </div>
+      )}
+
       {/* 研究进度步骤条 */}
       {steps.length > 0 && (
         <div className={styles.stepper}>

@@ -48,6 +48,7 @@ export default function Index() {
   const [currentChatItem, setCurrentChatItem] = useState<API.ChatItem | null>(
     null,
   )
+  const [canResumeResearch, setCanResumeResearch] = useState(false)
 
   // 步骤详情状态 (旧版)
   const [selectedStepDetail, setSelectedStepDetail] = useState<StepDetailData | null>(null)
@@ -119,6 +120,9 @@ export default function Index() {
       try {
         await api.session.cancelResearch(currentSessionIdRef.current)
         console.log('[handleStop] 后端取消请求已发送')
+        if (currentChatItem?.type === ChatType.Deepsearch) {
+          setCanResumeResearch(true)
+        }
       } catch (e) {
         console.error('[handleStop] 调用取消 API 失败:', e)
       }
@@ -137,7 +141,7 @@ export default function Index() {
     setResearchSteps(prev => prev.map(s =>
       s.status === 'running' ? { ...s, status: 'completed' as const } : s
     ))
-  }, [chat])
+  }, [chat, currentChatItem])
 
   // 轮询检查附件处理状态
   useEffect(() => {
@@ -225,17 +229,21 @@ export default function Index() {
   }, [])
 
   const sendChat = useCallback(
-    async (target: API.ChatItem, message: string, attachmentIds?: string[]) => {
+    async (target: API.ChatItem, message: string, attachmentIds?: string[], options?: { resume?: boolean }) => {
       setCurrentChatItem(target)
       target.loading = true
       try {
         let res
         if (target.type === ChatType.Deepsearch) {
-          res = await api.session.deepsearch({
-            query: message,
-            session_id: id,  // 传递会话 ID 用于检查点保存
-            search_modes: deviceState.searchModes as string[],  // 传递搜索模式
-          })
+          if (options?.resume && id) {
+            res = await api.session.resumeResearch(id)
+          } else {
+            res = await api.session.deepsearch({
+              query: message,
+              session_id: id,  // 传递会话 ID 用于检查点保存
+              search_modes: deviceState.searchModes as string[],  // 传递搜索模式
+            })
+          }
         } else if (attachmentIds && attachmentIds.length > 0) {
           // 使用带附件的聊天接口
           res = await api.session.chatWithAttachments({
@@ -321,6 +329,7 @@ export default function Index() {
 
             // V2 研究开始事件
             if (json.type === 'research_start') {
+              setCanResumeResearch(false)
               target.reactMode = true
               if (!target.reactSteps) {
                 target.reactSteps = []
@@ -337,6 +346,21 @@ export default function Index() {
               researchDetailsRef.current.clear()
               setSelectedResearchDetail(null)
               setResearchDataVersion(0)
+            }
+
+            // V2 从检查点恢复事件
+            if (json.type === 'research_resumed') {
+              setCanResumeResearch(false)
+              target.reactMode = true
+              if (!target.reactSteps) {
+                target.reactSteps = []
+              }
+              target.reactSteps.push({
+                step: target.reactSteps.length + 1,
+                type: 'thought',
+                content: `从检查点继续研究，当前阶段: ${json.phase || '未知'}`,
+                timestamp: Date.now(),
+              })
             }
 
             // V2 研究步骤事件 (新增)
@@ -591,6 +615,7 @@ export default function Index() {
 
             // V2 研究完成事件
             if (json.type === 'research_complete') {
+              setCanResumeResearch(false)
               console.log('研究完成事件:', json)
               // 设置最终报告为内容
               if (json.final_report) {
@@ -918,6 +943,7 @@ export default function Index() {
                 timestamp: Date.now(),
               })
             } else if (json.type === 'error') {
+              setCanResumeResearch(true)
               // V2 错误事件
               if (!target.reactSteps) {
                 target.reactSteps = []
@@ -929,6 +955,7 @@ export default function Index() {
                 timestamp: Date.now(),
               })
             } else if (json.type === 'research_cancelled') {
+              setCanResumeResearch(true)
               // 研究被取消事件
               console.log('[前端] 收到 research_cancelled 事件')
               if (!target.reactSteps) {
@@ -1086,7 +1113,7 @@ export default function Index() {
         }
       }
     },
-    [chat],
+    [chat, id],
   )
 
   const send = useCallback(
@@ -1146,6 +1173,48 @@ export default function Index() {
     },
     [chat, sendChat, id],
   )
+
+  const handleResumeResearch = useCallback(async () => {
+    if (!id || loadingRef.current) return
+
+    let target = currentChatItem?.type === ChatType.Deepsearch
+      ? currentChatItem
+      : chat.list.filter(item => item.role === ChatRole.Assistant && item.type === ChatType.Deepsearch).pop()
+
+    if (!target) {
+      target = {
+        id: createChatId(),
+        role: ChatRole.Assistant,
+        type: ChatType.Deepsearch,
+        content: '',
+        reactMode: true,
+      }
+      chat.list.push(target)
+    }
+
+    try {
+      setCurrentChatItem(target)
+      await sendChat(target, '', undefined, { resume: true })
+
+      if (id && target.content) {
+        try {
+          await api.session.addMessage(id, {
+            role: 'assistant',
+            content: target.content,
+            thinking: target.think,
+            references_data: target.reference ? { references: target.reference } : undefined,
+          })
+        } catch (e) {
+          console.error('Failed to save resumed assistant message:', e)
+        }
+      }
+    } catch (e) {
+      console.error('Failed to resume research:', e)
+      setCanResumeResearch(true)
+      message.error('继续研究失败')
+    }
+  }, [id, currentChatItem, chat, sendChat])
+
   const hasSentInitialMessage = useRef(false)
   const hasLoadedCheckpoint = useRef(false)
   const hasLoadedMessages = useRef(false)
@@ -1168,6 +1237,7 @@ export default function Index() {
       setSelectedResearchDetail(null)
       setResearchDataVersion(0)
       setCurrentChatItem(null)
+      setCanResumeResearch(false)
     }
   }, [id, chat])
 
@@ -1263,6 +1333,7 @@ export default function Index() {
           // 只恢复已完成或正在运行的研究
           if (checkpoint.status === 'completed' || checkpoint.status === 'running') {
             hasLoadedCheckpoint.current = true
+            setCanResumeResearch(checkpoint.status !== 'completed')
 
             // 恢复 UI 状态
             const uiState = checkpoint.ui_state_json
@@ -1614,6 +1685,8 @@ export default function Index() {
           steps={researchSteps}
           onStepClick={handleResearchStepClick}
           onClose={() => setSelectedResearchDetail(null)}
+          canResume={canResumeResearch && !loading}
+          onResume={handleResumeResearch}
         />
       )
     }
@@ -1630,7 +1703,7 @@ export default function Index() {
       )
     }
     return null
-  }, [currentChatItem, selectedStepDetail, isDeepResearchMode, aggregatedResearchData, researchSteps, handleResearchStepClick])
+  }, [currentChatItem, selectedStepDetail, isDeepResearchMode, aggregatedResearchData, researchSteps, handleResearchStepClick, canResumeResearch, loading, handleResumeResearch])
 
   return (
     <ComPageLayout

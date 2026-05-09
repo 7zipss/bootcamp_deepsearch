@@ -230,6 +230,20 @@ export function cancelResearch(sessionId: string) {
   return request.post<{ success: boolean; message: string }>(`/research/cancel/${sessionId}`, {}, { loading: false })
 }
 
+/**
+ * 从检查点继续研究
+ */
+export function resumeResearch(sessionId: string) {
+  return request.post<ReadableStream>(`/research/resume/${sessionId}`, {}, {
+    headers: {
+      Accept: 'text/event-stream',
+    },
+    responseType: 'stream',
+    adapter: 'fetch',
+    loading: false,
+  })
+}
+
 // ============ 研究检查点 API ============
 
 export interface ResearchStep {
