@@ -1177,6 +1177,11 @@ export default function Index() {
 
     // 辅助函数：将消息数组填充到 chat.list
     function populateMessages(messages: any[]) {
+      const hasAssistantInMessages = messages.some((msg) => msg.role === 'assistant')
+      const restoredAssistant = !hasAssistantInMessages
+        ? chat.list.find((item) => item.role === ChatRole.Assistant && item.type === ChatType.Deepsearch)
+        : undefined
+
       chat.list.length = 0
       for (const msg of messages) {
         const chatItem: API.ChatItem = {
@@ -1197,6 +1202,11 @@ export default function Index() {
         }
 
         chat.list.push(chatItem)
+      }
+
+      if (restoredAssistant) {
+        chat.list.push(restoredAssistant)
+        setCurrentChatItem(restoredAssistant)
       }
     }
 
@@ -1257,6 +1267,30 @@ export default function Index() {
             // 恢复 UI 状态
             const uiState = checkpoint.ui_state_json
             const stateJson = checkpoint.state_json as any
+            const restoredAssistantContent = checkpoint.final_report || uiState?.streaming_report || ''
+            const restoredRefs = uiState?.references || stateJson?.references || []
+            const createRestoredAssistant = (): API.ChatItem => {
+              const assistantItem: API.ChatItem = {
+                id: createChatId(),
+                role: ChatRole.Assistant,
+                type: ChatType.Deepsearch,
+                content: restoredAssistantContent,
+                reactMode: true,
+                charts: uiState?.charts || stateJson?.charts || [],
+              }
+
+              if (restoredRefs.length > 0) {
+                assistantItem.reference = restoredRefs.map((ref: any, i: number) => ({
+                  id: i + 1,
+                  title: ref.title || ref.source_name || '来源',
+                  link: ref.url || ref.source_url || '',
+                  content: ref.content || ref.summary || '',
+                  source: ref.source_type === 'local' ? 'knowledge' : 'web',
+                }))
+              }
+
+              return assistantItem
+            }
 
             console.log('[恢复状态] UI状态:', {
               steps: uiState?.research_steps?.length || 0,
@@ -1369,37 +1403,35 @@ export default function Index() {
               })
 
               // 添加助手回复
-              const assistantItem: API.ChatItem = {
-                id: createChatId(),
-                role: ChatRole.Assistant,
-                type: ChatType.Deepsearch,
-                content: checkpoint.final_report || uiState?.streaming_report || '',
-                reactMode: true,
-                charts: uiState?.charts || stateJson.charts || [],
-              }
-
-              // 恢复引用 - 优先使用 ui_state 中的 references
-              const refs = uiState?.references || stateJson.references || []
-              if (refs.length > 0) {
-                assistantItem.reference = refs.map((ref: any, i: number) => ({
-                  id: i + 1,
-                  title: ref.title || ref.source_name || '来源',
-                  link: ref.url || ref.source_url || '',
-                  content: ref.content || ref.summary || '',
-                  source: ref.source_type === 'local' ? 'knowledge' : 'web',
-                }))
-              }
+              const assistantItem = createRestoredAssistant()
 
               chat.list.push(assistantItem)
               setCurrentChatItem(assistantItem)
 
               console.log('[恢复状态] 已恢复聊天记录和研究状态')
             } else if (chat.list.length > 0) {
-              // 消息已通过 loadSessionMessages 加载，只需设置 currentChatItem
-              const lastAssistant = chat.list.filter(m => m.role === ChatRole.Assistant).pop()
+              // 消息已通过 loadSessionMessages 加载，补齐或更新深度研究助手消息
+              let lastAssistant = chat.list.filter(m => m.role === ChatRole.Assistant).pop()
+              if (!lastAssistant && stateJson) {
+                lastAssistant = createRestoredAssistant()
+                chat.list.push(lastAssistant)
+                console.log('[恢复状态] 已根据检查点补充助手占位消息')
+              }
               if (lastAssistant) {
                 // 补充图表数据到已加载的消息
                 lastAssistant.charts = uiState?.charts || stateJson?.charts || []
+                if (!lastAssistant.content && restoredAssistantContent) {
+                  lastAssistant.content = restoredAssistantContent
+                }
+                if (!lastAssistant.reference?.length && restoredRefs.length > 0) {
+                  lastAssistant.reference = restoredRefs.map((ref: any, i: number) => ({
+                    id: i + 1,
+                    title: ref.title || ref.source_name || '来源',
+                    link: ref.url || ref.source_url || '',
+                    content: ref.content || ref.summary || '',
+                    source: ref.source_type === 'local' ? 'knowledge' : 'web',
+                  }))
+                }
                 lastAssistant.reactMode = true
                 // 关键：设置类型为深度研究，否则 isDeepResearchMode 会是 false
                 lastAssistant.type = ChatType.Deepsearch
